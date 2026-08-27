@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Validador de PIN em NF (Em Massa)</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js"></script>
+    <style>
+        :root {
+            --primary: #2563eb;
+            --bg: #f8fafc;
+            --card-bg: #ffffff;
+            --text: #1e293b;
+            --border: #e2e8f0;
+            --success-bg: #dcfce7;
+            --success-text: #166534;
+            --danger-bg: #fee2e2;
+            --danger-text: #991b1b;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            margin: 0;
+            padding: 40px 20px;
+            display: flex;
+            justify-content: center;
+        }
+
+        .container {
+            max-width: 800px;
+            width: 100%;
+            background: var(--card-bg);
+            padding: 32px;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+            border: 1px solid var(--border);
+        }
+
+        h1 {
+            font-size: 1.5rem;
+            margin-top: 0;
+            margin-bottom: 8px;
+            color: #0f172a;
+        }
+
+        p.desc {
+            color: #64748b;
+            font-size: 0.95rem;
+            margin-bottom: 24px;
+        }
+
+        .drop-zone {
+            border: 2px dashed #cbd5e1;
+            border-radius: 8px;
+            padding: 32px;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            background: #f1f5f9;
+        }
+
+        .drop-zone:hover, .drop-zone.dragover {
+            border-color: var(--primary);
+            background: #eff6ff;
+        }
+
+        input[type="file"] {
+            display: none;
+        }
+
+        .results-container {
+            margin-top: 24px;
+            display: none;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 12px;
+        }
+
+        th, td {
+            padding: 12px;
+            text-align: left;
+            border-bottom: 1px solid var(--border);
+            font-size: 0.9rem;
+        }
+
+        th {
+            background-color: #f1f5f9;
+            color: #475569;
+        }
+
+        .badge {
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-weight: 600;
+            display: inline-block;
+        }
+
+        .badge.yes {
+            background-color: var(--success-bg);
+            color: var(--success-text);
+        }
+
+        .badge.no {
+            background-color: var(--danger-bg);
+            color: var(--danger-text);
+        }
+
+        .badge.loading {
+            background-color: #e2e8f0;
+            color: #475569;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>📄 Validador de PIN em NF (Em Massa)</h1>
+    <p class="desc">Arraste ou selecione múltiplos arquivos <strong>XML</strong> ou <strong>PDF</strong> para verificar se possuem PIN / SUFRAMA.</p>
+
+    <div class="drop-zone" id="dropZone" onclick="document.getElementById('fileInput').click()">
+        <p>📁 Clique ou arraste os arquivos aqui</p>
+        <span>Suporta múltiplos arquivos .XML e .PDF</span>
+        <input type="file" id="fileInput" accept=".xml, .pdf" multiple>
+    </div>
+
+    <div class="results-container" id="resultsContainer">
+        <h3>Resultado da Análise (<span id="totalFiles">0</span> arquivos)</h3>
+        <table>
+            <thead>
+                <tr>
+                    <th>Arquivo</th>
+                    <th>Nº Nota Fiscal</th>
+                    <th>Status do PIN</th>
+                </tr>
+            </thead>
+            <tbody id="resultsTable"></tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.worker.min.js';
+
+    const dropZone = document.getElementById('dropZone');
+    const fileInput = document.getElementById('fileInput');
+    const resultsContainer = document.getElementById('resultsContainer');
+    const resultsTable = document.getElementById('resultsTable');
+    const totalFiles = document.getElementById('totalFiles');
+
+    ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+        dropZone.addEventListener(eventName, preventDefaults, false);
+    });
+
+    function preventDefaults(e) {
+        e.preventDefault();
+        e.stopPropagation();
+    }
+
+    ['dragenter', 'dragover'].forEach(eventName => {
+        dropZone.classList.add('dragover');
+    });
+
+    ['dragleave', 'drop'].forEach(eventName => {
+        dropZone.classList.remove('dragover');
+    });
+
+    dropZone.addEventListener('drop', (e) => {
+        const files = e.dataTransfer.files;
+        if (files.length > 0) processFiles(Array.from(files));
+    });
+
+    fileInput.addEventListener('change', (e) => {
+        if (e.target.files.length > 0) processFiles(Array.from(e.target.files));
+    });
+
+    async function processFiles(files) {
+        resultsTable.innerHTML = '';
+        resultsContainer.style.display = 'block';
+        totalFiles.textContent = files.length;
+
+        for (let i = 0; i < files.length; i++) {
+            const file = files[i];
+            const rowId = `file-row-${i}`;
+
+            const row = document.createElement('tr');
+            row.id = rowId;
+            row.innerHTML = `
+                <td>${file.name}</td>
+                <td><span style="color: #94a3b8;">Extraindo...</span></td>
+                <td><span class="badge loading">Analisando...</span></td>
+            `;
+            resultsTable.appendChild(row);
+
+            await processFile(file, rowId);
+        }
+    }
+
+    async function processFile(file, rowId) {
+        const row = document.getElementById(rowId);
+        const nfCell = row.cells[1];
+        const statusCell = row.cells[2];
+        const ext = file.name.split('.').pop().toLowerCase();
+
+        try {
+            let texto = '';
+
+            if (ext === 'xml') {
+                texto = await file.text();
+            } else if (ext === 'pdf') {
+                const arrayBuffer = await file.arrayBuffer();
+                const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+
+                for (let i = 1; i <= pdf.numPages; i++) {
+                    const page = await pdf.getPage(i);
+                    const content = await page.getTextContent();
+                    texto += content.items.map(item => item.str).join(' ') + ' ';
+                }
+            } else {
+                nfCell.textContent = 'N/A';
+                statusCell.innerHTML = '<span class="badge no">Formato Inválido</span>';
+                return;
+            }
+
+            // Extração do Número da Nota Fiscal
+            const numeroNF = extrairNumeroNF(texto, ext);
+            nfCell.innerHTML = `<strong>${numeroNF}</strong>`;
+
+            // Validação do PIN
+            const temPin = validarTexto(texto);
+            if (temPin) {
+                statusCell.innerHTML = '<span class="badge yes">✅ Com PIN</span>';
+            } else {
+                statusCell.innerHTML = '<span class="badge no">❌ Sem PIN</span>';
+            }
+
+        } catch (err) {
+            nfCell.textContent = 'Erro';
+            statusCell.innerHTML = '<span class="badge no">Erro ao ler</span>';
+        }
+    }
+
+    function extrairNumeroNF(texto, ext) {
+        if (ext === 'xml') {
+            const matchTag = texto.match(/<nNF>(\d+)<\/nNF>/i);
+            if (matchTag) return matchTag[1];
+        }
+
+        // Tenta encontrar em PDF ou XML genérico por expressões comuns de DANFE/NF-e
+        const matchNF = texto.match(/(?:Nº|Nº\.|Nº:|NOTA FISCAL|N°|NUMERO)\s*[:\.-]?\s*(\d{1,9})/i);
+        if (matchNF) return matchNF[1];
+
+        const matchNFAlt = texto.match(/NF-e\s*[:\.-]?\s*Nº?\s*(\d{1,9})/i);
+        if (matchNFAlt) return matchNFAlt[1];
+
+        return 'Não encontrado';
+    }
+
+    function validarTexto(texto) {
+        const txtUpper = texto.toUpperCase();
+        return / PIN /.test(txtUpper) || txtUpper.includes('SUFRAMA') || /PIN\s*[:\=-]?\s*\d+/.test(txtUpper);
+    }
+</script>
+
+</body>
+</html>
